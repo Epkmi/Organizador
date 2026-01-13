@@ -16,6 +16,7 @@ public class MainFrame extends JFrame {
     private final Folder root;
     private Folder current;
     private final Stack<Folder> history = new Stack<>();
+private ImageItem currentImage = null;
 
     public MainFrame() {
         root = FolderStorage.load();
@@ -35,49 +36,92 @@ public class MainFrame extends JFrame {
         setTitle("Organizador");
         setSize(900, 600);
         setDefaultCloseOperation(EXIT_ON_CLOSE);
+        setLocationRelativeTo(null);
     }
 
     private void refresh() {
-        grid.removeAll();
+    grid.removeAll();
 
-        for (Folder f : current.children) {
-            grid.add(new FolderCard(
-                f,
-                () -> open(f),
-                () -> rename(f),
-                () -> delete(f),
-                () -> image(f)
-            ));
-        }
-
-for (ImageItem img : current.images) {
-    grid.add(new ImageCard(
-        img,
-        () -> new ImageViewerFrame(img).setVisible(true)
-    ));
-}
-
-
-        JButton add = new JButton("+");
-        add.setPreferredSize(new Dimension(160, 180));
-        add.addActionListener(e -> create());
-        grid.add(add);
-
-        grid.revalidate();
-        grid.repaint();
+    if (currentImage != null) {
+        showImageView();
+    } else {
+        showFolderView();
     }
 
-    private void create() {
+    grid.revalidate();
+    grid.repaint();
+}
+
+    /* =======================
+       AÇÕES
+       ======================= */
+
+    private void createFolder() {
         JTextField name = new JTextField();
         JTextArea desc = new JTextArea(5, 20);
 
-        if (JOptionPane.showConfirmDialog(this,
-                new Object[]{"Nome:", name, "Descrição:", new JScrollPane(desc)},
-                "Nova Pasta", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
+        int res = JOptionPane.showConfirmDialog(
+            this,
+            new Object[]{"Nome:", name, "Descrição:", new JScrollPane(desc)},
+            "Nova Pasta",
+            JOptionPane.OK_CANCEL_OPTION
+        );
+
+        if (res != JOptionPane.OK_OPTION) return;
 
         current.children.add(new Folder(name.getText(), desc.getText()));
         FolderStorage.save(root);
         refresh();
+    }
+
+    private void addImage() {
+        JFileChooser ch = new JFileChooser();
+        if (ch.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
+
+        JTextField name = new JTextField(ch.getSelectedFile().getName());
+        JTextArea notes = new JTextArea(5, 20);
+
+        int res = JOptionPane.showConfirmDialog(
+            this,
+            new Object[]{
+                "Nome da imagem:", name,
+                "Descrição:", new JScrollPane(notes)
+            },
+            "Adicionar imagem",
+            JOptionPane.OK_CANCEL_OPTION
+        );
+
+        if (res != JOptionPane.OK_OPTION) return;
+
+        try {
+            Path dest = FolderStorage.IMAGES.resolve(
+                System.currentTimeMillis() + ".png"
+            );
+
+            Files.copy(
+                ch.getSelectedFile().toPath(),
+                dest,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING
+            );
+
+            ImageItem img = new ImageItem(
+                name.getText(),
+                dest.toString()
+            );
+
+            img.notes = notes.getText();
+
+            current.images.add(img);
+            FolderStorage.save(root);
+            refresh();
+
+        } catch (Exception e) {
+            e.printStackTrace();
+            JOptionPane.showMessageDialog(this,
+                "Erro ao adicionar imagem",
+                "Erro",
+                JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     private void open(Folder f) {
@@ -86,12 +130,19 @@ for (ImageItem img : current.images) {
         refresh();
     }
 
-    private void goBack() {
-        if (!history.isEmpty()) {
-            current = history.pop();
-            refresh();
-        }
+private void goBack() {
+    if (currentImage != null) {
+        currentImage = null;
+        refresh();
+        return;
     }
+
+    if (!history.isEmpty()) {
+        current = history.pop();
+        refresh();
+    }
+}
+
 
     private void rename(Folder f) {
         String n = JOptionPane.showInputDialog(this, "Novo nome", f.name);
@@ -114,40 +165,98 @@ for (ImageItem img : current.images) {
 
         try {
             Path dest = FolderStorage.IMAGES.resolve(f.id + ".png");
-            Files.copy(ch.getSelectedFile().toPath(), dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            Files.copy(
+                ch.getSelectedFile().toPath(),
+                dest,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING
+            );
+
             f.imageFile = dest.toString();
             FolderStorage.save(root);
             refresh();
+
         } catch (Exception e) {
             e.printStackTrace();
         }
     }
-    private void addImage() {
-    JFileChooser ch = new JFileChooser();
-    if (ch.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
 
-    try {
-        Path dest = FolderStorage.IMAGES.resolve(
-            System.currentTimeMillis() + ".png"
-        );
 
-        Files.copy(ch.getSelectedFile().toPath(), dest);
-        ImageItem img = new ImageItem(
-            ch.getSelectedFile().getName(),
-            dest.toString()
-        );
+    private void showImageView() {
+    grid.setLayout(new BorderLayout());
 
-        current.images.add(img);
+    JLabel image = new JLabel(new ImageIcon(currentImage.imageFile));
+    image.setHorizontalAlignment(JLabel.CENTER);
+
+    JTextArea notes = new JTextArea(currentImage.notes);
+    notes.setLineWrap(true);
+    notes.setWrapStyleWord(true);
+
+    notes.getDocument().addDocumentListener((SimpleDocumentListener) e -> {
+        currentImage.notes = notes.getText();
         FolderStorage.save(root);
-        refresh();
+    });
 
-    } catch (Exception e) {
-        e.printStackTrace();
+    JScrollPane imageScroll = new JScrollPane(image);
+    JScrollPane notesScroll = new JScrollPane(notes);
+
+    JSplitPane split = new JSplitPane(
+        JSplitPane.HORIZONTAL_SPLIT,
+        imageScroll,
+        notesScroll
+    );
+    split.setResizeWeight(0.7);
+
+    grid.add(split, BorderLayout.CENTER);
+}
+private void showFolderView() {
+    grid.setLayout(new WrapLayout());
+
+    // PASTAS
+    for (Folder f : current.children) {
+
+        FolderCard card = new FolderCard(
+            f,
+            () -> open(f),
+            () -> rename(f),
+            () -> delete(f),
+            () -> image(f)
+        );
+
+        card.setTransferHandler(
+            new FolderDropHandler(f, root, this::refresh)
+        );
+
+        grid.add(card);
     }
+
+    // IMAGENS
+    for (ImageItem img : current.images) {
+        grid.add(new ImageCard(
+            img,
+            () -> openImage(img)
+        ));
+    }
+
+    // BOTÕES
+    JButton addFolder = new JButton("+");
+    addFolder.setPreferredSize(new Dimension(160, 180));
+    addFolder.addActionListener(e -> createFolder());
+    grid.add(addFolder);
+
+    JButton addImage = new JButton("🖼");
+    addImage.setPreferredSize(new Dimension(160, 180));
+    addImage.addActionListener(e -> addImage());
+    grid.add(addImage);
 }
 
+private void openImage(ImageItem img) {
+    currentImage = img;
+    refresh();
+}
 
     public static void main(String[] args) {
-        SwingUtilities.invokeLater(() -> new MainFrame().setVisible(true));
+        SwingUtilities.invokeLater(() ->
+            new MainFrame().setVisible(true)
+        );
     }
 }
